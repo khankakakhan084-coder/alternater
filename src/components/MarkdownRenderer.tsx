@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import type { SearchHit } from "@/lib/app-research";
 import { SourceLogoCluster } from "@/components/SourcePill";
 
@@ -40,7 +40,7 @@ function findMatchingSourcesForLine(
   return null;
 }
 
-/** Render inline markdown: bold (**text**), inline code (`code`), and white underlined links. */
+/** Render inline markdown: bold, code, links. */
 function renderInline(text: string): React.ReactNode[] {
   const tokenRegex =
     /(\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|(https?:\/\/[^\s<>()]+))/g;
@@ -109,6 +109,224 @@ function renderInline(text: string): React.ReactNode[] {
   return nodes;
 }
 
+/* ── App card data parsed from AI markdown ── */
+
+interface ParsedApp {
+  name: string;
+  url: string;
+  badge: string;    // FREE, OPEN SOURCE, UNLOCKED, FREEMIUM etc.
+  platform: string; // Android, iOS, Web, Windows etc.
+  description: string;
+  domain: string;
+}
+
+/**
+ * Try to parse a bullet line like:
+ *   - **[App Name](https://url)** — FREE · Android
+ * Returns parsed app or null.
+ */
+function parseAppLine(line: string): Omit<ParsedApp, "description"> | null {
+  // Pattern: **[Name](url)** — BADGE · Platform
+  const pattern =
+    /\*\*\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\*\*\s*(?:\u2014|--|\u2013|-)\s*([A-Z][A-Z /()]+?)(?:\s*(?:\u00b7|\u2022|,|\/)\s*(.+))?$/;
+  const match = line.match(pattern);
+  if (!match) return null;
+
+  const name = match[1].trim();
+  const url = match[2].trim();
+  const badge = match[3].trim();
+  const platform = (match[4] || "").trim();
+  const domain = getHost(url);
+
+  return { name, url, badge, platform, domain };
+}
+
+/* ── Hashed color for fallback icon backgrounds ── */
+const ICON_BG_COLORS = [
+  "#4285F4", "#EA4335", "#34A853", "#FBBC05",
+  "#8E24AA", "#00897B", "#F4511E", "#6D4C41",
+  "#1E88E5", "#D81B60", "#039BE5", "#00ACC1",
+  "#7CB342", "#C0CA33", "#FB8C00", "#5E35B1",
+];
+
+function hashColor(name: string): string {
+  const idx = name.split("").reduce((a, c) => a + c.charCodeAt(0), 0) % ICON_BG_COLORS.length;
+  return ICON_BG_COLORS[idx];
+}
+
+/** Large app icon — Play Store style square with rounded corners. */
+function AppIcon({
+  domain,
+  name,
+  size = 64,
+}: {
+  domain: string;
+  name: string;
+  size?: number;
+}) {
+  const [imgError, setImgError] = useState(false);
+  const letter = (name[0] || "A").toUpperCase();
+  const bgColor = hashColor(name);
+
+  if (imgError) {
+    return (
+      <span
+        className="rounded-[22%] text-white font-bold flex items-center justify-center shrink-0 shadow-lg"
+        style={{
+          width: size,
+          height: size,
+          backgroundColor: bgColor,
+          fontSize: size * 0.4,
+        }}
+      >
+        {letter}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`}
+      alt={name}
+      onError={() => setImgError(true)}
+      className="rounded-[22%] object-cover shrink-0 shadow-lg"
+      style={{
+        width: size,
+        height: size,
+        backgroundColor: "var(--bg-card)",
+      }}
+    />
+  );
+}
+
+/** Badge color by type. */
+function badgeStyle(badge: string): React.CSSProperties {
+  const b = badge.toUpperCase();
+  if (b.includes("OPEN SOURCE")) return { backgroundColor: "rgba(166,226,46,0.18)", color: "#A6E22E", border: "1px solid rgba(166,226,46,0.3)" };
+  if (b.includes("FREE") || b.includes("UNLIMITED")) return { backgroundColor: "rgba(166,226,46,0.12)", color: "#A6E22E", border: "1px solid rgba(166,226,46,0.22)" };
+  if (b.includes("UNLOCKED") || b.includes("MOD")) return { backgroundColor: "rgba(230,219,116,0.15)", color: "#E6DB74", border: "1px solid rgba(230,219,116,0.3)" };
+  if (b.includes("FREEMIUM")) return { backgroundColor: "rgba(254,251,252,0.1)", color: "var(--accent)", border: "1px solid rgba(254,251,252,0.2)" };
+  return { backgroundColor: "rgba(160,160,154,0.1)", color: "var(--fg-muted)", border: "1px solid var(--border)" };
+}
+
+/** Single Play Store style app tile — large square icon on top, name + badge below. */
+function AppTile({ app }: { app: ParsedApp }) {
+  return (
+    <a
+      href={app.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="group flex flex-col items-center text-center cursor-pointer transition-transform hover:scale-105"
+      style={{ width: 90 }}
+    >
+      {/* Large square icon */}
+      <AppIcon domain={app.domain} name={app.name} size={64} />
+
+      {/* App name */}
+      <p
+        className="text-[11px] font-medium text-fg mt-1.5 leading-tight group-hover:text-accent transition-colors"
+        style={{
+          display: "-webkit-box",
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+          wordBreak: "break-word",
+          maxWidth: 88,
+        }}
+      >
+        {app.name}
+      </p>
+
+      {/* Badge */}
+      <span
+        className="inline-flex items-center px-1.5 py-[1px] rounded-full text-[8px] font-bold mt-1 uppercase tracking-wide"
+        style={badgeStyle(app.badge)}
+      >
+        {app.badge}
+      </span>
+
+      {/* Platform */}
+      {app.platform && (
+        <span className="text-[9px] text-fg-muted mt-0.5">{app.platform}</span>
+      )}
+    </a>
+  );
+}
+
+/**
+ * Parse lines into blocks: app-card groups and plain markdown segments.
+ * Consecutive bullet lines that match app pattern become a card group.
+ */
+type Block =
+  | { type: "apps"; apps: ParsedApp[] }
+  | { type: "markdown"; lines: string[] };
+
+function parseBlocks(lines: string[]): Block[] {
+  const blocks: Block[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+
+    // Check if this is a bullet that matches the app pattern
+    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      const bodyLine = trimmed.slice(2);
+      const parsed = parseAppLine(bodyLine);
+
+      if (parsed) {
+        // Start collecting an app group
+        const apps: ParsedApp[] = [];
+        while (i < lines.length) {
+          const t = lines[i].trim();
+          if (t.startsWith("- ") || t.startsWith("* ")) {
+            const body = t.slice(2);
+            const p = parseAppLine(body);
+            if (p) {
+              // Look ahead for description (indented next line)
+              let desc = "";
+              if (i + 1 < lines.length) {
+                const nextLine = lines[i + 1];
+                // Description is typically indented or just the next non-bullet line
+                const nextTrimmed = nextLine.trim();
+                if (
+                  nextTrimmed &&
+                  !nextTrimmed.startsWith("- ") &&
+                  !nextTrimmed.startsWith("* ") &&
+                  !nextTrimmed.startsWith("#") &&
+                  !nextTrimmed.startsWith("---") &&
+                  !parseAppLine(nextTrimmed)
+                ) {
+                  desc = nextTrimmed;
+                  i++; // consume description line
+                }
+              }
+              apps.push({ ...p, description: desc });
+              i++;
+              continue;
+            }
+          }
+          break;
+        }
+        if (apps.length > 0) {
+          blocks.push({ type: "apps", apps });
+          continue;
+        }
+      }
+    }
+
+    // Regular markdown line
+    const lastBlock = blocks[blocks.length - 1];
+    if (lastBlock && lastBlock.type === "markdown") {
+      lastBlock.lines.push(lines[i]);
+    } else {
+      blocks.push({ type: "markdown", lines: [lines[i]] });
+    }
+    i++;
+  }
+
+  return blocks;
+}
+
 export function MarkdownRenderer({
   content,
   sources = [],
@@ -117,59 +335,85 @@ export function MarkdownRenderer({
   sources?: SearchHit[];
 }) {
   const lines = content.split(/\r?\n/);
+  const blocks = parseBlocks(lines);
 
   return (
-    <div className="bot-message space-y-2 text-[0.95rem] leading-relaxed text-fg">
-      {lines.map((line, i) => {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          return <div key={i} className="h-1" />;
-        }
-
-        if (trimmed === "---" || trimmed === "***") {
-          return <hr key={i} className="border-border my-2.5" />;
-        }
-
-        if (trimmed.startsWith("### ")) {
+    <div className="bot-message space-y-3 text-[0.95rem] leading-relaxed text-fg">
+      {blocks.map((block, bi) => {
+        if (block.type === "apps") {
           return (
-            <h3
-              key={i}
-              className="text-[1.05rem] font-bold text-accent pt-2.5 pb-1 border-b border-border/60"
+            <div
+              key={bi}
+              className="animate-fade-in"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fill, 90px)",
+                gap: "16px 12px",
+                justifyContent: "start",
+                padding: "8px 0",
+              }}
             >
-              {renderInline(trimmed.slice(4))}
-            </h3>
-          );
-        }
-
-        if (trimmed.startsWith("## ")) {
-          return (
-            <h2 key={i} className="text-lg font-bold text-accent pt-2.5 pb-1">
-              {renderInline(trimmed.slice(3))}
-            </h2>
-          );
-        }
-
-        if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-          const itemBody = trimmed.slice(2);
-          const matched = findMatchingSourcesForLine(itemBody, sources);
-          return (
-            <div key={i} className="flex items-start gap-2 pl-1 pt-1">
-              <span className="text-fg-muted mt-1 text-xs">•</span>
-              <div className="flex-1">
-                {renderInline(itemBody)}
-                {matched && <SourceLogoCluster items={matched} inline />}
-              </div>
+              {block.apps.map((app, ai) => (
+                <AppTile key={`${app.url}-${ai}`} app={app} />
+              ))}
             </div>
           );
         }
 
-        const matchedInline = findMatchingSourcesForLine(trimmed, sources);
-        return (
-          <p key={i} className={line.startsWith("  ") ? "pl-4 text-fg/90" : ""}>
-            {renderInline(trimmed)}
-            {matchedInline && <SourceLogoCluster items={matchedInline} inline />}
-          </p>
-        );
+        // Regular markdown lines
+        return block.lines.map((line, li) => {
+          const trimmed = line.trim();
+          const lineKey = `${bi}-${li}`;
+
+          if (!trimmed) {
+            return <div key={lineKey} className="h-1" />;
+          }
+
+          if (trimmed === "---" || trimmed === "***") {
+            return <hr key={lineKey} className="border-border my-2.5" />;
+          }
+
+          if (trimmed.startsWith("### ")) {
+            return (
+              <h3
+                key={lineKey}
+                className="text-[1.05rem] font-bold text-accent pt-2.5 pb-1 border-b border-border/60"
+              >
+                {renderInline(trimmed.slice(4))}
+              </h3>
+            );
+          }
+
+          if (trimmed.startsWith("## ")) {
+            return (
+              <h2 key={lineKey} className="text-lg font-bold text-accent pt-2.5 pb-1">
+                {renderInline(trimmed.slice(3))}
+              </h2>
+            );
+          }
+
+          if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+            const itemBody = trimmed.slice(2);
+            const matched = findMatchingSourcesForLine(itemBody, sources);
+            return (
+              <div key={lineKey} className="flex items-start gap-2 pl-1 pt-1">
+                <span className="text-fg-muted mt-1 text-xs">&bull;</span>
+                <div className="flex-1">
+                  {renderInline(itemBody)}
+                  {matched && <SourceLogoCluster items={matched} inline />}
+                </div>
+              </div>
+            );
+          }
+
+          const matchedInline = findMatchingSourcesForLine(trimmed, sources);
+          return (
+            <p key={lineKey} className={line.startsWith("  ") ? "pl-4 text-fg/90" : ""}>
+              {renderInline(trimmed)}
+              {matchedInline && <SourceLogoCluster items={matchedInline} inline />}
+            </p>
+          );
+        });
       })}
     </div>
   );
