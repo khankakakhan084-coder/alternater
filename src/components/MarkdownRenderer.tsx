@@ -154,6 +154,36 @@ function hashColor(name: string): string {
   return ICON_BG_COLORS[idx];
 }
 
+/** Domains whose favicons are generic hosting logos, not the actual app icon. */
+const GENERIC_FAVICON_HOSTS = new Set([
+  "github.com", "gitlab.com", "f-droid.org", "apt.izzysoft.de",
+  "apps.apple.com", "play.google.com", "apkpure.com", "apkmirror.com",
+  "uptodown.com", "sourceforge.net", "codeberg.org",
+]);
+
+/** Build a chain of icon URLs to try in order. */
+function iconSrcChain(domain: string): string[] {
+  const srcs: string[] = [];
+
+  // If the domain is a generic host, skip its favicon entirely
+  const isGeneric = GENERIC_FAVICON_HOSTS.has(domain) ||
+    [...GENERIC_FAVICON_HOSTS].some((h) => domain.endsWith(`.${h}`));
+
+  if (!isGeneric) {
+    // 1. Clearbit Logo API — high-res company logos
+    srcs.push(`https://logo.clearbit.com/${encodeURIComponent(domain)}`);
+    // 2. Google favicon 128px
+    srcs.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`);
+  }
+
+  // Always have the DuckDuckGo icon as a last resort (sometimes better than Google for smaller sites)
+  if (!isGeneric) {
+    srcs.push(`https://icons.duckduckgo.com/ip3/${encodeURIComponent(domain)}.ico`);
+  }
+
+  return srcs;
+}
+
 /** Large app icon — Play Store style square with rounded corners. */
 function AppIcon({
   domain,
@@ -164,11 +194,13 @@ function AppIcon({
   name: string;
   size?: number;
 }) {
-  const [imgError, setImgError] = useState(false);
+  const srcs = iconSrcChain(domain);
+  const [srcIdx, setSrcIdx] = useState(0);
   const letter = (name[0] || "A").toUpperCase();
   const bgColor = hashColor(name);
 
-  if (imgError) {
+  // If all sources exhausted, show letter fallback
+  if (srcIdx >= srcs.length || srcs.length === 0) {
     return (
       <span
         className="rounded-[22%] text-white font-bold flex items-center justify-center shrink-0 shadow-lg"
@@ -186,9 +218,9 @@ function AppIcon({
 
   return (
     <img
-      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`}
+      src={srcs[srcIdx]}
       alt={name}
-      onError={() => setImgError(true)}
+      onError={() => setSrcIdx((prev) => prev + 1)}
       className="rounded-[22%] object-cover shrink-0 shadow-lg"
       style={{
         width: size,
@@ -199,15 +231,7 @@ function AppIcon({
   );
 }
 
-/** Badge color by type. */
-function badgeStyle(badge: string): React.CSSProperties {
-  const b = badge.toUpperCase();
-  if (b.includes("OPEN SOURCE")) return { backgroundColor: "rgba(166,226,46,0.18)", color: "#A6E22E", border: "1px solid rgba(166,226,46,0.3)" };
-  if (b.includes("FREE") || b.includes("UNLIMITED")) return { backgroundColor: "rgba(166,226,46,0.12)", color: "#A6E22E", border: "1px solid rgba(166,226,46,0.22)" };
-  if (b.includes("UNLOCKED") || b.includes("MOD")) return { backgroundColor: "rgba(230,219,116,0.15)", color: "#E6DB74", border: "1px solid rgba(230,219,116,0.3)" };
-  if (b.includes("FREEMIUM")) return { backgroundColor: "rgba(254,251,252,0.1)", color: "var(--accent)", border: "1px solid rgba(254,251,252,0.2)" };
-  return { backgroundColor: "rgba(160,160,154,0.1)", color: "var(--fg-muted)", border: "1px solid var(--border)" };
-}
+/* Badge is now rendered as plain white text — no pill, no background. */
 
 /** Single Play Store style app tile — large square icon on top, name + badge below. */
 function AppTile({ app }: { app: ParsedApp }) {
@@ -237,11 +261,8 @@ function AppTile({ app }: { app: ParsedApp }) {
         {app.name}
       </p>
 
-      {/* Badge */}
-      <span
-        className="inline-flex items-center px-1.5 py-[1px] rounded-full text-[8px] font-bold mt-1 uppercase tracking-wide"
-        style={badgeStyle(app.badge)}
-      >
+      {/* Badge — simple white text, no pill */}
+      <span className="text-[9px] text-fg/70 font-medium mt-0.5">
         {app.badge}
       </span>
 
